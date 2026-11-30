@@ -1,6 +1,5 @@
 // cloudfunctions/updateProfile/index.js
 const cloud = require('wx-server-sdk');
-const DBAdapter = require('../common/dbWrapper');
 
 cloud.init({
     env: cloud.DYNAMIC_CURRENT_ENV
@@ -10,9 +9,9 @@ exports.main = async (event, context) => {
     const wxContext = cloud.getWXContext();
     const openId = wxContext.OPENID;
 
-    // Initialize DB Adapter
-    const db = new DBAdapter(cloud, event.__env);
-    const _ = db.command;
+    const db = cloud.database();
+    const prefix = event.__env === 'dev' ? 'dev_' : '';
+    const collection = (name) => db.collection(prefix + name);
 
     const { roomId, userInfo, type } = event; // roomId is optional for global sync
 
@@ -32,7 +31,7 @@ exports.main = async (event, context) => {
             }
 
             // A. Update club_members collection (Scalable)
-            const memberUpdateRes = await db.collection('club_members').where({
+            const memberUpdateRes = await collection('club_members').where({
                 openId: openId
             }).update({
                 data: {
@@ -43,7 +42,7 @@ exports.main = async (event, context) => {
 
             // B. Update clubs snapshot (Legacy compat)
             // 优化：限制为最近10个圈子，避免超时
-            const clubsToUpdate = await db.collection('clubs').where({
+            const clubsToUpdate = await collection('clubs').where({
                 'members.openId': openId
             }).field({ _id: true, members: true }).limit(10).get();
 
@@ -55,14 +54,14 @@ exports.main = async (event, context) => {
                     return m;
                 });
 
-                return db.collection('clubs').doc(club._id).update({
+                return collection('clubs').doc(club._id).update({
                     data: { members: updatedMembers }
                 });
             });
 
             // C. Update Recent Rooms (History Sync)
             // 优化：限制为最近10个房间，避免超时
-            const roomsToUpdate = await db.collection('rooms').where({
+            const roomsToUpdate = await collection('rooms').where({
                 'players.id': openId
             }).orderBy('_createTime', 'desc').limit(10).field({ _id: true, players: true, hostInfo: true, hostId: true }).get();
 
@@ -88,7 +87,7 @@ exports.main = async (event, context) => {
                     };
                 }
 
-                return db.collection('rooms').doc(room._id).update({
+                return collection('rooms').doc(room._id).update({
                     data: updateData
                 });
             });
@@ -115,7 +114,7 @@ exports.main = async (event, context) => {
         }
 
         // --- Mode 2: Room-Specific Profile Update (Old Logic) ---
-        const res = await db.collection('rooms').where({
+        const res = await collection('rooms').where({
             _id: roomId,
             'players.id': openId
         }).update({
